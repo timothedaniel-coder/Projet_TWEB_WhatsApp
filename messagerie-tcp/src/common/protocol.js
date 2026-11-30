@@ -39,7 +39,15 @@ const ACTIONS = {
     LOGIN: 'client-login',                 // Connexion (pseudo + mot de passe)
     SRV_AUTH_OK: 'server-auth-ok',         // Validation de l'authentification
     HISTORY: 'client-history',             // Demande de l'historique
-    SRV_HISTORY: 'server-history'          // Envoi de l'historique
+    SRV_HISTORY: 'server-history',        // Envoi de l'historique
+
+    // ---- RÔLES & PERSISTANCE GROUPES ----
+    PROMOTE: 'promote',
+    DEMOTE: 'demote',
+    TRANSFER: 'transfer',
+    SRV_ROLE_UPDATED: 'server-role-updated',
+    SRV_OWNERSHIP_TRANSFERRED: 'server-ownership-transferred',
+    SRV_GROUP_DELETED: 'server-group-deleted'
 };
 
 // 2. Module de construction des messages
@@ -74,7 +82,6 @@ const COMMANDS = {
     LEAVE_GROUP: 'leave;',
     GROUP_MESSAGES: 'msgs;',
     INVITE: 'invite;',
-    INVITE: 'invite;',
     KICK: 'kick;',
     BAN: 'ban;',
     UNBAN: 'unban;',
@@ -83,7 +90,12 @@ const COMMANDS = {
     // Commandes Partie 3
     REGISTER: 'register;',
     LOGIN: 'login;',
-    HISTORY: 'history;'
+    HISTORY: 'history;',
+
+    // Commandes Rôles
+    PROMOTE: 'promote;',
+    DEMOTE: 'demote;',
+    TRANSFER: 'transfer;'
 };
 
 module.exports = { ACTIONS, createMessage, createError, COMMANDS };
