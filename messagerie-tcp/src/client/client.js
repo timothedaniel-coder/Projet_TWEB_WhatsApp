@@ -6,6 +6,7 @@ const yargs = require('yargs/yargs');
 const { hideBin } = require('yargs/helpers');
 const { ACTIONS, COMMANDS } = require('../common/protocol.js');
 const { generateKeyPair, deriveSessionKeys, encryptMessage, decryptMessage } = require('../common/crypto.js');
+const { parseCommand } = require('./commands.js');
 
 const debug = util.debuglog('client');
 const argv = yargs(hideBin(process.argv)).argv;
@@ -37,9 +38,7 @@ client.connect(PORT, HOST, function() {
     client.write(JSON.stringify(payload) + '\n');
 });
 
-function sendToServer(action, extraFields = {}) {
-    const payload = { action, sender: argv.name, ...extraFields };
-
+function sendPayload(payload) {
     if (session.keys) {
         const encryptedJson = encryptMessage(payload, session.keys.encKey, session.keys.macKey, session.seqOut);
         session.seqOut++;
@@ -218,104 +217,17 @@ client.on('data', function(data) {
 });
 
 rl.on('line', (line) => {
-    const text = line.trim();
-
-    if (text.startsWith(COMMANDS.REGISTER)) {
-        const password = text.substring(COMMANDS.REGISTER.length).trim();
-        if (password) sendToServer(ACTIONS.REGISTER, { password });
-        else console.log(chalk.red('Format attendu: register;motdepasse'));
-    }
-    else if (text.startsWith(COMMANDS.LOGIN)) {
-        const password = text.substring(COMMANDS.LOGIN.length).trim();
-        if (password) sendToServer(ACTIONS.LOGIN, { password });
-        else console.log(chalk.red('Format attendu: login;motdepasse'));
-    }
-    else if (text === COMMANDS.HISTORY) {
-        sendToServer(ACTIONS.HISTORY);
-    }
-    else if (text === COMMANDS.HELLO) {
-        sendToServer(ACTIONS.HELLO);
-    }
-    else if (text.startsWith(COMMANDS.SEND)) {
-        const parts = text.split(';');
-        if (parts.length >= 3) {
-            sendToServer(ACTIONS.SEND, { msg: parts.slice(2).join(';'), dest: parts[1] });
-        } else {
-            console.log(chalk.red('Format attendu: send;destinataire;message'));
+    try {
+        const payload = parseCommand(line, argv.name);
+        if (payload) {
+            sendPayload(payload);
+            if (payload.action === ACTIONS.QUIT) {
+                client.end();
+                process.exit(0);
+            }
         }
-    }
-    else if (text.startsWith(COMMANDS.BROADCAST)) {
-        const message = text.substring(COMMANDS.BROADCAST.length);
-        sendToServer(ACTIONS.BROADCAST, { msg: message });
-    }
-    else if (text === COMMANDS.LIST) {
-        sendToServer(ACTIONS.LIST);
-    }
-    else if (text.startsWith(COMMANDS.CREATE_GROUP)) {
-        const groupName = text.substring(COMMANDS.CREATE_GROUP.length).trim();
-        if (groupName) sendToServer(ACTIONS.CREATE_GROUP, { group: groupName });
-        else console.log(chalk.red('Format attendu: cg;nomDuGroupe'));
-    }
-    else if (text === COMMANDS.GROUPS) {
-        sendToServer(ACTIONS.LIST_GROUPS);
-    }
-    else if (text.startsWith(COMMANDS.JOIN_GROUP)) {
-        sendToServer(ACTIONS.JOIN_GROUP, { group: text.substring(COMMANDS.JOIN_GROUP.length).trim() });
-    }
-    else if (text.startsWith(COMMANDS.GROUP_MEMBERS)) {
-        sendToServer(ACTIONS.GROUP_MEMBERS, { group: text.substring(COMMANDS.GROUP_MEMBERS.length).trim() });
-    }
-    else if (text.startsWith(COMMANDS.LEAVE_GROUP)) {
-        // Supporte leave;groupe ou leave;groupe;nouveauProprio
-        const parts = text.split(';');
-        const group = parts[1] ? parts[1].trim() : '';
-        const newOwner = parts[2] ? parts[2].trim() : null;
-        if (group) {
-            sendToServer(ACTIONS.LEAVE_GROUP, newOwner ? { group, newOwner } : { group });
-        } else {
-            console.log(chalk.red('Format attendu: leave;groupe ou leave;groupe;nouveauProprio'));
-        }
-    }
-    else if (text.startsWith(COMMANDS.GROUP_BROADCAST)) {
-        const parts = text.split(';');
-        if (parts.length >= 3) sendToServer(ACTIONS.GROUP_BROADCAST, { group: parts[1], msg: parts.slice(2).join(';') });
-        else console.log(chalk.red('Format attendu: gbroadcast;groupe;message'));
-    }
-    else if (text.startsWith(COMMANDS.GROUP_MESSAGES)) {
-        sendToServer(ACTIONS.GROUP_MESSAGES, { group: text.substring(COMMANDS.GROUP_MESSAGES.length).trim() });
-    }
-    else if (text.startsWith(COMMANDS.INVITE)) {
-        const parts = text.split(';');
-        if (parts.length >= 3) sendToServer(ACTIONS.INVITE, { group: parts[1], user: parts[2] });
-        else console.log(chalk.red('Format attendu: invite;groupe;pseudo'));
-    }
-    else if (text.startsWith(COMMANDS.KICK) || text.startsWith(COMMANDS.BAN) || text.startsWith(COMMANDS.UNBAN)) {
-        const parts = text.split(';');
-        if (parts.length >= 3) {
-            const action = text.startsWith(COMMANDS.KICK) ? ACTIONS.KICK
-                : text.startsWith(COMMANDS.BAN) ? ACTIONS.BAN : ACTIONS.UNBAN;
-            sendToServer(action, { group: parts[1], user: parts[2] });
-        } else {
-            console.log(chalk.red('Format attendu: action;groupe;pseudo'));
-        }
-    }
-    else if (text.startsWith(COMMANDS.PROMOTE) || text.startsWith(COMMANDS.DEMOTE) || text.startsWith(COMMANDS.TRANSFER)) {
-        const parts = text.split(';');
-        if (parts.length >= 3) {
-            const action = text.startsWith(COMMANDS.PROMOTE) ? ACTIONS.PROMOTE
-                : text.startsWith(COMMANDS.DEMOTE) ? ACTIONS.DEMOTE : ACTIONS.TRANSFER;
-            sendToServer(action, { group: parts[1], user: parts[2] });
-        } else {
-            console.log(chalk.red('Format attendu: promote|demote|transfer;groupe;pseudo'));
-        }
-    }
-    else if (text.startsWith(COMMANDS.STATES)) {
-        sendToServer(ACTIONS.STATES, { group: text.substring(COMMANDS.STATES.length).trim() });
-    }
-    else if (text === COMMANDS.QUIT) {
-        sendToServer(ACTIONS.QUIT);
-        client.end();
-        process.exit(0);
+    } catch (err) {
+        console.log(chalk.red(err.message));
     }
     rl.prompt();
 });
