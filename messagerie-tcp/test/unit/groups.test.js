@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const sinon = require('sinon');
 const { createDatabase } = require('../../src/server/database.js');
 const { createGroupService } = require('../../src/server/groups.js');
 
@@ -181,6 +182,88 @@ describe('Gestion des groupes et des rôles côté serveur', function () {
             const res3 = await groups.leave('wob', david);
             assert.equal(res3.deleted, true);
             assert.deepEqual(await groups.list(), []);
+        });
+    });
+
+    describe('Isolation et doubles de test avec Sinon (TP 05)', function () {
+        let notify;
+
+        beforeEach(function () {
+            notify = sinon.fake();
+            groups = createGroupService(db, { notify });
+        });
+
+        afterEach(function () {
+            sinon.restore();
+        });
+
+        it('notifie les membres actifs lors d’une adhésion valide (sinon.fake)', async function () {
+            await groups.invite('wob', alice, 'david');
+            await groups.join('wob', david);
+
+            assert.equal(notify.callCount, 1);
+            const [recipients, payload] = notify.firstCall.args;
+            assert.deepEqual(recipients.map((m) => m.name).sort(), ['alice', 'david']);
+            assert.deepEqual(payload, {
+                action: 'server-group-joined',
+                sender: 'serveur',
+                group: 'wob',
+                user: 'david'
+            });
+        });
+
+        it('refuse l’adhésion sans notifier si isBanned est remplacé pour répondre true (sinon.replace)', async function () {
+            await groups.invite('wob', alice, 'david');
+            const group = await db.findGroupByName('wob');
+
+            const fakeIsBanned = sinon.fake.resolves(true);
+            sinon.replace(groups, 'isBanned', fakeIsBanned);
+
+            await assert.rejects(
+                () => groups.join('wob', david),
+                { code: 'banned' }
+            );
+
+            assert.equal(fakeIsBanned.callCount, 1);
+            assert.deepEqual(fakeIsBanned.firstCall.args, [group.id, david.id]);
+            assert.equal(notify.callCount, 0);
+            assert.deepEqual(await groups.members('wob', alice), ['alice']);
+        });
+
+        it('ne laisse aucune adhésion partielle si le contrôle isBanned lève une erreur (sinon.fake.throws)', async function () {
+            await groups.invite('wob', alice, 'david');
+
+            const failingCheck = sinon.fake.throws(new Error('DB_UNAVAILABLE'));
+            sinon.replace(groups, 'isBanned', failingCheck);
+
+            await assert.rejects(
+                () => groups.join('wob', david),
+                { message: 'DB_UNAVAILABLE' }
+            );
+
+            assert.equal(notify.callCount, 0);
+            assert.deepEqual(await groups.members('wob', alice), ['alice']);
+        });
+
+        it('observe uniquement les destinataires de broadcast après resetHistory()', async function () {
+            await groups.invite('wob', alice, 'david');
+            await groups.join('wob', david);
+            await groups.invite('wob', alice, 'charlie');
+            await groups.join('wob', charlie);
+
+            notify.resetHistory();
+
+            await groups.broadcast('wob', alice, 'Réunion à 14h');
+
+            assert.equal(notify.callCount, 1);
+            const [recipients, payload] = notify.firstCall.args;
+            assert.deepEqual(recipients.map((r) => r.name).sort(), ['charlie', 'david']);
+            assert.deepEqual(payload, {
+                action: 'server-gmessage',
+                sender: 'alice',
+                group: 'wob',
+                msg: 'Réunion à 14h'
+            });
         });
     });
 });
