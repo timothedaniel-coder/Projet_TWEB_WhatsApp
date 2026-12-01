@@ -1,66 +1,107 @@
 const bcrypt = require('bcrypt');
-const { createUser, findUserByName } = require('./database.js');
 
-// Nombre de tours de salage pour Bcrypt (recommandation : 10 à 12)
 const SALT_ROUNDS = 10;
 
-/**
- * Inscrit un nouvel utilisateur en hachant son mot de passe.
- */
-async function register(name, password) {
-  if (!name || !password) {
-    throw new Error('Pseudo et mot de passe requis.');
-  }
-
-  // 1. Vérifier si l'utilisateur existe déjà
-  const existingUser = await findUserByName(name);
-  if (existingUser) {
-    const error = new Error('Ce pseudo est déjà utilisé.');
-    error.code = 'USER_EXISTS';
-    throw error;
-  }
-
-  // 2. Hacher le mot de passe avec Bcrypt
-  const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
-
-  // 3. Enregistrer en BDD
-  const newUser = await createUser(name, passwordHash);
-  return newUser;
+function authError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
 }
 
-/**
- * Authentifie un utilisateur en vérifiant son mot de passe haché.
- */
-async function login(name, password) {
-  if (!name || !password) {
-    throw new Error('Pseudo et mot de passe requis.');
+function createAuthService(db, deps = {}) {
+  const hashPassword = deps.hashPassword || ((plain) => bcrypt.hash(plain, SALT_ROUNDS));
+  const comparePassword = deps.comparePassword || ((plain, hash) => bcrypt.compare(plain, hash));
+
+  async function register(request, session = null) {
+    const name = typeof request.name === 'string' ? request.name.trim() : '';
+    const password = typeof request.password === 'string' ? request.password : '';
+
+    if (!name || !password) {
+      return { action: 'auth-result', ok: false, code: 'INVALID_INPUT' };
+    }
+
+    const existing = await db.findUserByName(name);
+    if (existing) {
+      return { action: 'auth-result', ok: false, code: 'USER_EXISTS' };
+    }
+
+    const passwordHash = await hashPassword(password);
+    const created = await db.createUser(name, passwordHash);
+
+    if (session) {
+      session.userId = created.id;
+      session.username = created.name;
+    }
+
+    return {
+      action: 'auth-result',
+      ok: true,
+      code: 'REGISTER_OK',
+      user: { id: created.id, name: created.name }
+    };
   }
 
-  // 1. Rechercher l'utilisateur dans la BDD
-  const user = await findUserByName(name);
-  if (!user) {
-    const error = new Error('Utilisateur non trouvé ou identifiants incorrects.');
-    error.code = 'INVALID_CREDENTIALS';
-    throw error;
+  async function authenticate(request, session = {}) {
+    const name = typeof request.name === 'string' ? request.name.trim() : '';
+    const password = typeof request.password === 'string' ? request.password : '';
+
+    if (!name || !password) {
+      return { action: 'auth-result', ok: false, code: 'INVALID_CREDENTIALS' };
+    }
+
+    const user = await db.findUserByName(name);
+    if (!user) {
+      return { action: 'auth-result', ok: false, code: 'INVALID_CREDENTIALS' };
+    }
+
+    const valid = await comparePassword(password, user.password_hash);
+    if (!valid) {
+      return { action: 'auth-result', ok: false, code: 'INVALID_CREDENTIALS' };
+    }
+
+    session.userId = user.id;
+    session.username = user.name;
+
+    return {
+      action: 'auth-result',
+      ok: true,
+      code: 'AUTH_OK'
+    };
   }
 
-  // 2. Comparer le mot de passe en clair avec le hash bcrypt
-  const isValid = await bcrypt.compare(password, user.password_hash);
-  if (!isValid) {
-    const error = new Error('Mot de passe incorrect.');
-    error.code = 'INVALID_CREDENTIALS';
-    throw error;
+  function requireAuthenticatedSession(session) {
+    if (!session || !session.userId || !session.username) {
+      throw authError('unauthenticated', 'Authentification requise avant toute commande.');
+    }
+    return { id: session.userId, name: session.username };
   }
 
-  // Authentification réussie (on ne renvoie JAMAIS le password_hash au reste de l'application)
+  function resolveSessionActor(session) {
+    // Ignore tout champ "sender" falsifié dans la requête : seule la session fait foi
+    return requireAuthenticatedSession(session);
+  }
+
   return {
-    id: user.id,
-    name: user.name,
-    created_at: user.created_at
+    register,
+    authenticate,
+    requireAuthenticatedSession,
+    resolveSessionActor
   };
 }
 
+let defaultAuthService = null;
+function getDefaultAuthService() {
+  if (!defaultAuthService) {
+    const defaultDb = require('./database.js');
+    defaultAuthService = createAuthService(defaultDb);
+  }
+  return defaultAuthService;
+}
+
 module.exports = {
-  register,
-  login
+  createAuthService,
+  register: (...args) => getDefaultAuthService().register(...args),
+  authenticate: (...args) => getDefaultAuthService().authenticate(...args),
+  requireAuthenticatedSession: (...args) => getDefaultAuthService().requireAuthenticatedSession(...args),
+  resolveSessionActor: (...args) => getDefaultAuthService().resolveSessionActor(...args)
 };
